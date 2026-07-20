@@ -24,6 +24,9 @@
  * これで、ゲームで選ばれた「お気に入りカピバラ」がこのスプレッドシートに
  * 自動的に記録され、20件を超えた時点でランキング表示が
  * 実際の集計データに自動的に切り替わります。
+ *
+ * 投票のたびに「ランキング(全件)」というシートが自動作成・更新され、
+ * 全デザインの票数ランキング（TOP10すべて）を確認できます。
  */
 
 function getSheet_() {
@@ -36,18 +39,8 @@ function getSheet_() {
   return sheet;
 }
 
-// お気に入りが選ばれた時に呼ばれる（ゲーム側から自動で送信される）
-function doPost(e) {
-  var sheet = getSheet_();
-  var data = JSON.parse(e.postData.contents);
-  sheet.appendRow([new Date(), data.design]);
-  return ContentService
-    .createTextOutput(JSON.stringify({ status: "ok" }))
-    .setMimeType(ContentService.MimeType.JSON);
-}
-
-// ランキング画面が開かれた時に呼ばれる（集計結果を返す）
-function doGet(e) {
+// Responses シートから集計結果（デザインごとの票数・合計）を計算する
+function getCounts_() {
   var sheet = getSheet_();
   var values = sheet.getDataRange().getValues();
   var counts = {};
@@ -61,7 +54,52 @@ function doGet(e) {
     }
   }
 
+  return { total: total, counts: counts };
+}
+
+// 「ランキング(全件)」シートに、票数順で全デザインのランキングを書き出す
+function updateRankingSheet_(counts, total) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName("ランキング(全件)");
+  if (!sheet) {
+    sheet = ss.insertSheet("ランキング(全件)");
+  }
+  sheet.clear();
+  sheet.appendRow(["順位", "カピバラ", "票数", "割合"]);
+
+  var sorted = Object.keys(counts).sort(function (a, b) {
+    return counts[b] - counts[a];
+  });
+
+  sorted.forEach(function (design, i) {
+    var count = counts[design];
+    var ratio = total > 0 ? Math.round((count / total) * 1000) / 10 + "%" : "0%";
+    sheet.appendRow([i + 1, design, count, ratio]);
+  });
+
+  sheet.getRange(sheet.getLastRow() + 2, 1).setValue(
+    "更新日時: " + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy/MM/dd HH:mm")
+  );
+}
+
+// お気に入りが選ばれた時に呼ばれる（ゲーム側から自動で送信される）
+function doPost(e) {
+  var sheet = getSheet_();
+  var data = JSON.parse(e.postData.contents);
+  sheet.appendRow([new Date(), data.design]);
+
+  var result = getCounts_();
+  updateRankingSheet_(result.counts, result.total);
+
   return ContentService
-    .createTextOutput(JSON.stringify({ total: total, counts: counts }))
+    .createTextOutput(JSON.stringify({ status: "ok" }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ランキング画面が開かれた時に呼ばれる（集計結果を返す）
+function doGet(e) {
+  var result = getCounts_();
+  return ContentService
+    .createTextOutput(JSON.stringify({ total: result.total, counts: result.counts }))
     .setMimeType(ContentService.MimeType.JSON);
 }
